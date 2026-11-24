@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show stderr;
 import 'dart:math';
 
 import 'package:brilliant_reglas/brilliant_reglas.dart' show nivelPorNumero;
@@ -60,13 +61,22 @@ class ConfigMultijugador {
       return n != null && n > 0 ? n : porDefecto;
     }
 
+    /// Duración opcional: sin la variable (o con 0) no hay reloj.
+    Duration? segundos(String clave) {
+      final n = int.tryParse(env[clave] ?? '');
+      return n != null && n > 0 ? Duration(seconds: n) : null;
+    }
+
     return ConfigMultijugador(
       graciaReconexion: Duration(seconds: valor('RECONNECT_GRACE_SECONDS', 30)),
       graciaReconexionPartida:
           Duration(seconds: valor('RECONNECT_GRACE_GAME_SECONDS', 10)),
       partida: ConfigPartida(
-        tiempoIniciales: Duration(seconds: valor('INITIAL_VALUES_SECONDS', 90)),
-        tiempoTurno: Duration(seconds: valor('TURN_SECONDS', 60)),
+        // Con lo que empiezan las salas nuevas: sin reloj salvo que se
+        // pidan segundos por entorno. El anfitrión de cada sala lo cambia
+        // con `elegir_tiempo`.
+        tiempoIniciales: segundos('INITIAL_VALUES_SECONDS'),
+        tiempoTurno: segundos('TURN_SECONDS'),
         maxRondas: valor('MAX_ROUNDS', 100),
       ),
     );
@@ -83,6 +93,14 @@ class Lobby {
   final _salaDe = <String, Sala>{}; // userId -> sala
   final _conexionDe = <String, Conexion>{}; // userId -> conexión activa
   final _usuarioDe = Map<Conexion, Usuario>.identity();
+
+  /// Se llama al terminar una partida que cuenta para el ranking, con la
+  /// partida ya cerrada y la sala ya devuelta al lobby. Devuelve cómo quedó
+  /// el ELO de cada jugador, para avisar a los que siguen en la sala.
+  ///
+  /// El lobby no sabe de base de datos: esto lo pone el servidor al
+  /// arrancar. Si no hay nadie escuchando, se juega igual y sin ranking.
+  List<Map<String, Object?>>? Function(Partida partida)? alTerminarPartida;
 
   Lobby({this.config = const ConfigMultijugador(), Random? random})
     : _random = random ?? Random.secure();
@@ -150,8 +168,9 @@ class Lobby {
     j.temporizadorSalida = Timer(gracia, () {
       if (!j.conectado && identical(_salaDe[u.id], sala)) {
         if (sala.partida?.jugador(u.id)?.activo ?? false) {
-          // No volvió a tiempo en plena partida: pierde y queda vetado de
-          // la sala (ya no puede volver a entrar, ni para la revancha).
+          // No volvió a tiempo en plena partida: pierde y no puede volver a
+          // entrar mientras esa partida siga (el veto se levanta al
+          // terminarla, así que sí puede jugar la siguiente de la sala).
           sala.vetados.add(u.id);
         }
         sala.partida?.abandonar(u.id); // en partida: cuenta como abandono
@@ -181,6 +200,8 @@ class Lobby {
           _unirse(u, c, _codigo(msg));
         case 'elegir_mapa':
           _elegirMapa(u, _nivel(msg));
+        case 'elegir_tiempo':
+          _elegirTiempo(u, _segundosTurno(msg));
         case 'listo':
           final v = msg['listo'];
           if (v is! bool) throw ErrorProtocolo('mensaje_invalido', 'Falta "listo" (true o false).');
@@ -232,6 +253,9 @@ class Lobby {
       codigo: _nuevoCodigo(),
       minJugadores: config.minJugadores,
       maxJugadores: config.maxJugadores,
+      // Con lo que diga el entorno (normalmente sin reloj); el anfitrión lo
+      // cambia desde la sala.
+      segundosTurno: config.partida.tiempoTurno?.inSeconds ?? 0,
     );
     sala.jugadores.add(JugadorSala(u, nivel));
     _salas[sala.codigo] = sala;
@@ -253,10 +277,11 @@ class Lobby {
     if (sala == null) {
       throw ErrorProtocolo('sala_no_encontrada', 'No existe una sala con ese código.');
     }
+    // Solo mientras siga la partida que abandonó: al terminar puede volver.
     if (sala.vetados.contains(u.id)) {
       throw ErrorProtocolo(
         'vetado',
-        'Abandonaste una partida de esta sala: ya no puedes volver a entrar.',
+        'Abandonaste esta partida: puedes volver a entrar cuando termine.',
       );
     }
     if (sala.estado != EstadoSala.lobby) {
@@ -282,6 +307,24 @@ class Lobby {
       otro
         ..nivel = nivel
         ..listo = false;
+    }
+    _difundir(sala);
+  }
+
+  /// Solo el anfitrión elige si la partida lleva reloj y de cuánto: cambia
+  /// para todos y, como es otra partida, todos vuelven a dar "listo".
+  void _elegirTiempo(Usuario u, int segundos) {
+    final (sala, j) = _enLobby(u);
+    if (!identical(j, sala.jugadores.first)) {
+      throw ErrorProtocolo(
+        'solo_anfitrion',
+        'Solo quien creó la sala puede cambiar el tiempo por ronda.',
+      );
+    }
+    if (sala.segundosTurno == segundos) return;
+    sala.segundosTurno = segundos;
+    for (final otro in sala.jugadores) {
+      otro.listo = false;
     }
     _difundir(sala);
   }
@@ -340,7 +383,7 @@ class Lobby {
     sala.estado = EstadoSala.jugando;
     _difundir(sala, tipo: 'partida_iniciada');
     sala.partida = Partida(
-      config: config.partida,
+      config: _configPartida(sala),
       random: _random,
       jugadores: [
         for (final j in sala.jugadores)
@@ -351,15 +394,60 @@ class Lobby {
     )..iniciar();
   }
 
+  /// Tiempos de la partida que va a empezar en [sala]: el reloj es el que
+  /// eligió el anfitrión (0 = sin reloj, lo normal). Para poner los números
+  /// iniciales se da el doble de tiempo que para una ronda, porque son 6
+  /// números; si el entorno fija `INITIAL_VALUES_SECONDS`, manda ese.
+  ConfigPartida _configPartida(Sala sala) {
+    final segundos = sala.segundosTurno;
+    if (segundos <= 0) return ConfigPartida(maxRondas: config.partida.maxRondas);
+    return ConfigPartida(
+      tiempoTurno: Duration(seconds: segundos),
+      tiempoIniciales:
+          config.partida.tiempoIniciales ?? Duration(seconds: segundos * 2),
+      maxRondas: config.partida.maxRondas,
+    );
+  }
+
   /// Al terminar la partida la sala vuelve al lobby (para la revancha).
   /// Los que abandonaron ya no están; los demás tienen que volver a dar "listo".
+  ///
+  /// El veto dura solo lo que duró esa partida: quien se cayó y no volvió a
+  /// tiempo puede entrar otra vez con el código y jugar la siguiente de la
+  /// sala. Solo se le cierra la puerta mientras los demás siguen jugando la
+  /// que él dejó a medias.
   void _finDePartida(Sala sala) {
+    final partida = sala.partida;
     sala.partida = null;
     sala.estado = EstadoSala.lobby;
+    sala.vetados.clear();
     for (final j in sala.jugadores) {
       j.listo = false;
     }
     if (sala.jugadores.isNotEmpty) _difundir(sala, evento: {'tipo': 'fin_partida'});
+    _apuntarEnElRanking(partida, sala);
+  }
+
+  /// Apunta la partida en el ranking, lo último de todo y sin poder hacer
+  /// daño.
+  ///
+  /// Va después de devolver la sala al lobby a propósito: si fallara antes,
+  /// la sala se quedaría en "jugando" con una partida ya terminada y nadie
+  /// podría ni empezar otra ni entrar. Y va dentro de un try porque escribir
+  /// en la base puede fallar por motivos que no son culpa de nadie (disco
+  /// lleno, base bloqueada). Perder el ranking de una partida es un
+  /// problema pequeño; tumbar el servidor con todas las salas abiertas, no:
+  /// una excepción aquí llegaría sin capturar hasta el WebSocket y mataría
+  /// el proceso entero.
+  void _apuntarEnElRanking(Partida? partida, Sala sala) {
+    if (partida == null || !partida.puntuable) return;
+    try {
+      final cambios = alTerminarPartida?.call(partida);
+      if (cambios == null || cambios.isEmpty) return;
+      _enviarATodos(sala, {'tipo': 'ranking', 'cambios': cambios});
+    } catch (e, pila) {
+      stderr.writeln('No se pudo actualizar el ranking de la partida: $e\n$pila');
+    }
   }
 
   /// Manda el estado de la sala a todos sus jugadores conectados.
@@ -378,6 +466,22 @@ class Lobby {
       throw ErrorProtocolo('mapa_invalido', 'Ese mapa no existe.');
     }
     return n;
+  }
+
+  /// Segundos por ronda de un mensaje `elegir_tiempo`: 0 (sin reloj) o un
+  /// tiempo razonable.
+  int _segundosTurno(Map<String, Object?> msg) {
+    final s = msg['segundos'];
+    if (s is! int ||
+        s < 0 ||
+        (s > 0 && (s < minSegundosTurno || s > maxSegundosTurno))) {
+      throw ErrorProtocolo(
+        'tiempo_invalido',
+        'El tiempo por ronda tiene que ser 0 (sin reloj) o entre '
+            '$minSegundosTurno y $maxSegundosTurno segundos.',
+      );
+    }
+    return s;
   }
 
   String _codigo(Map<String, Object?> msg) {

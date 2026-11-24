@@ -12,7 +12,7 @@ dart pub get
 cp .env.example .env
 dart run bin/gen_secret.dart   # copia el resultado en JWT_SECRET dentro de .env
 dart run bin/server.dart       # http://localhost:3000
-dart test                      # 77 pruebas
+dart test                      # 81 pruebas
 ```
 
 Requiere Dart 3.9 o superior (el que trae Flutter sirve). SQLite viene dentro del paquete

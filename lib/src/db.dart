@@ -22,7 +22,8 @@ Database abrirDb(String dbPath) {
   if (columnas.any((c) => c['name'] == 'email')) {
     stderr.writeln('AVISO: base de datos con el esquema antiguo (correo). Se reinicia.');
     db.execute(
-      'DROP TABLE IF EXISTS refresh_tokens; DROP TABLE IF EXISTS login_failures; DROP TABLE users;',
+      'DROP TABLE IF EXISTS ratings; DROP TABLE IF EXISTS refresh_tokens; '
+      'DROP TABLE IF EXISTS login_failures; DROP TABLE users;',
     );
   }
 
@@ -52,6 +53,17 @@ Database abrirDb(String dbPath) {
     );
     CREATE INDEX IF NOT EXISTS idx_refresh_user   ON refresh_tokens(user_id);
     CREATE INDEX IF NOT EXISTS idx_refresh_family ON refresh_tokens(family_id);
+
+    -- Ranking ELO. Solo tienen fila las cuentas que ya jugaron al menos una
+    -- partida puntuable; las demás valen "eloInicial" sin ocupar sitio.
+    CREATE TABLE IF NOT EXISTS ratings (
+      user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      elo        INTEGER NOT NULL,
+      partidas   INTEGER NOT NULL DEFAULT 0,
+      ganadas    INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ratings_elo ON ratings(elo DESC);
 
     -- Intentos de login fallidos por nametag (exista o no en la base, para
     -- no revelar qué nametags están registrados).

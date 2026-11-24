@@ -69,6 +69,17 @@ void _imprimirLinks(List<String> ips, int puertoJuego, int puertoApi) {
 }
 
 Future<void> main() async {
+  // Red de seguridad: sin esto, cualquier excepción que se escape de un
+  // manejador (un mensaje del WebSocket, un temporizador, una escritura en la
+  // base) llega a la zona raíz y mata el proceso entero, con todas las salas
+  // y partidas en curso de todo el mundo. Aquí se anota y el servidor sigue
+  // en pie.
+  await runZonedGuarded(_arrancar, (e, pila) {
+    stderr.writeln('Error no controlado: $e\n$pila');
+  });
+}
+
+Future<void> _arrancar() async {
   final env = _cargarEnv();
 
   // Permitir (CORS) el juego abierto desde esta PC y desde sus IPs de red,
@@ -91,8 +102,13 @@ Future<void> main() async {
 
   final db = abrirDb(config.dbPath);
   final app = AppAuth(config: config, db: db);
+  final lobby = Lobby(config: ConfigMultijugador.desdeEnv(env));
+  // El ranking se alimenta de la clasificación final de cada partida. El
+  // lobby solo pasa el resultado; quien escribe en la base es el ranking.
+  lobby.alTerminarPartida = (partida) =>
+      apuntarClasificacion(app.ranking, partida.resultados);
   final ws = ServidorWs(
-    lobby: Lobby(config: ConfigMultijugador.desdeEnv(env)),
+    lobby: lobby,
     autenticar: app.autenticarSesion,
     sesionActiva: app.sesionActiva,
   );

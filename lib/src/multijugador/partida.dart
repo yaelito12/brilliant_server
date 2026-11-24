@@ -24,6 +24,16 @@ enum EstadoJugador {
   abandono,
 }
 
+/// Rondas que tiene que haber durado una partida que termina porque los
+/// demás se rindieron o abandonaron para que cuente en el ranking.
+///
+/// Sin esto, dos cuentas podrían crear una sala, que una se rinda en la
+/// primera ronda y repetirlo sin parar para inflarse el ELO: al terminar, la
+/// sala vuelve al lobby y se puede empezar otra enseguida. Las partidas que
+/// acaban de verdad (meta de puntos, tablero completo o límite de rondas)
+/// cuentan siempre, duren lo que duren.
+const rondasMinimasParaPuntuar = 3;
+
 /// Puntos que hay que alcanzar para ganar según cuántos [jugadores] empiezan
 /// la partida: 2 → 26, 3 → 24, 4 → 22 y 5 o más → 20.
 int puntosParaGanar(int jugadores) => switch (jugadores) {
@@ -34,13 +44,18 @@ int puntosParaGanar(int jugadores) => switch (jugadores) {
 };
 
 class ConfigPartida {
-  final Duration tiempoIniciales;
-  final Duration tiempoTurno;
+  /// Cuánto dura la fase de números iniciales; null (lo normal) = sin reloj:
+  /// se espera a que todos pongan los suyos.
+  final Duration? tiempoIniciales;
+
+  /// Cuánto dura cada ronda; null (lo normal) = sin reloj: se espera a que
+  /// todos jueguen o pasen.
+  final Duration? tiempoTurno;
   final int maxRondas;
 
   const ConfigPartida({
-    this.tiempoIniciales = const Duration(seconds: 90),
-    this.tiempoTurno = const Duration(seconds: 60),
+    this.tiempoIniciales,
+    this.tiempoTurno,
     this.maxRondas = 100,
   });
 }
@@ -143,6 +158,18 @@ class Partida {
 
   /// Puntos para ganar según cuántos empezaron la partida.
   int get puntosMeta => puntosParaGanar(jugadores.length);
+
+  /// true si esta partida debe contar para el ranking ELO.
+  ///
+  /// Cuenta toda partida terminada de 2 jugadores o más, salvo las que
+  /// acabaron porque los demás se fueron antes de la ronda
+  /// [rondasMinimasParaPuntuar] (ver por qué allí). Las canceladas no pasan
+  /// por aquí: `cancelar()` no avisa del final.
+  bool get puntuable =>
+      fase == FasePartida.terminada &&
+      jugadores.length >= 2 &&
+      ((motivoFin != 'rendicion' && motivoFin != 'abandono') ||
+          ronda >= rondasMinimasParaPuntuar);
 
   /// Empieza la fase de números iniciales.
   void iniciar() {
@@ -452,8 +479,14 @@ class Partida {
     return null;
   }
 
-  void _programar(Duration d, void Function() alVencer) {
+  /// Sin [d] (null) no hay reloj: la fase dura hasta que jueguen todos.
+  void _programar(Duration? d, void Function() alVencer) {
     _reloj?.cancel();
+    if (d == null) {
+      _reloj = null;
+      _limite = null;
+      return;
+    }
     _limite = DateTime.now().add(d);
     _reloj = Timer(d, alVencer);
   }

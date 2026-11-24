@@ -5,6 +5,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'api_error.dart';
 import 'config.dart';
 import 'http_util.dart';
+import 'ranking.dart';
 import 'seguridad.dart';
 import 'validacion.dart';
 
@@ -20,6 +21,10 @@ class AppAuth {
   final LimitePorIp _limiteGlobal;
   final LimitePorIp _limiteAuth;
   late final Handler handler;
+
+  /// Ranking ELO de las cuentas. El multijugador lo alimenta al terminar
+  /// cada partida (ver `Lobby.alTerminarPartida`) y aquí se consulta.
+  late final Ranking ranking = Ranking(db);
 
   /// Manejador de `/ws` (partidas en tiempo real). Se asigna después de crear
   /// la app porque necesita [autenticarToken].
@@ -263,7 +268,26 @@ class AppAuth {
     r.post('/auth/logout-all', _logoutAll);
     r.get('/account/me', (Request req) {
       final u = _requiereAuth(req);
-      return respuestaJson(200, {'user': {'id': u.id, 'nametag': u.nametag}});
+      return respuestaJson(200, {
+        'user': {'id': u.id, 'nametag': u.nametag, 'elo': ranking.de(u.id)},
+      });
+    });
+    // Clasificación general. Pide sesión como el resto de /account: los
+    // nametags de quien juega no tienen por qué ser públicos.
+    r.get('/ranking', (Request req) {
+      _requiereAuth(req);
+      return respuestaJson(200, {
+        'ranking': [
+          for (final f in ranking.tabla())
+            {
+              'id': f.id,
+              'nametag': f.nametag,
+              'elo': f.elo,
+              'partidas': f.partidas,
+              'ganadas': f.ganadas,
+            },
+        ],
+      });
     });
     r.post('/account/delete', _conLimiteAuth(_borrarCuenta));
     r.get('/ws', (Request req) {

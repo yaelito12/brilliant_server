@@ -127,6 +127,9 @@ void main() {
       autenticar: app.autenticarSesion,
       sesionActiva: app.sesionActiva,
     );
+    // El mismo enganche del ranking que monta bin/server.dart.
+    lobby.alTerminarPartida = (partida) =>
+        apuntarClasificacion(app.ranking, partida.resultados);
     app
       ..webSocket = servidorWs.handler
       ..alCerrarSesiones = servidorWs.revisarSesiones;
@@ -285,6 +288,50 @@ void main() {
       await carla.esperarError('partida_en_curso');
       ana.enviar({'tipo': 'elegir_mapa', 'nivel': 2});
       await ana.esperarError('partida_en_curso');
+    });
+
+    test('solo el anfitrión elige el tiempo por ronda', () async {
+      final ana = await Cliente.de('Ana');
+      final beto = await Cliente.de('Beto');
+      final codigo = await salaCon(ana, [beto]);
+
+      // Las salas nuevas van sin reloj.
+      final s0 = await ana.esperarSala((s) => s['codigo'] == codigo);
+      expect(s0['segundosTurno'], 0);
+
+      // Quien se unió no lo puede cambiar.
+      beto.enviar({'tipo': 'elegir_tiempo', 'segundos': 60});
+      await beto.esperarError('solo_anfitrion');
+
+      // Ni se aceptan tiempos absurdos.
+      ana.enviar({'tipo': 'elegir_tiempo', 'segundos': 5});
+      await ana.esperarError('tiempo_invalido');
+      ana.enviar({'tipo': 'elegir_tiempo', 'segundos': 'un rato'});
+      await ana.esperarError('tiempo_invalido');
+
+      // El anfitrión lo pone: cambia para todos y quita el "listo" de todos.
+      ana.enviar({'tipo': 'listo', 'listo': true});
+      await ana.esperarSala((s) => jugador(s, 'Ana')['listo'] == true);
+      ana.enviar({'tipo': 'elegir_tiempo', 'segundos': 60});
+      final s = await beto.esperarSala((s) => s['segundosTurno'] == 60);
+      expect(jugador(s, 'Ana')['listo'], isFalse);
+      expect(lobby.sala(codigo)!.segundosTurno, 60);
+
+      // Con reloj, la partida manda cuánto falta (el doble para los iniciales).
+      ana.enviar({'tipo': 'listo', 'listo': true});
+      beto.enviar({'tipo': 'listo', 'listo': true});
+      final p = await ana.esperarQue((m) => m['tipo'] == 'partida', que: 'partida');
+      expect(p['partida']['msRestantes'], greaterThan(60000));
+    });
+
+    test('sin reloj la partida no manda tiempo restante', () async {
+      final ana = await Cliente.de('Ana');
+      final beto = await Cliente.de('Beto');
+      await salaCon(ana, [beto]);
+      ana.enviar({'tipo': 'listo', 'listo': true});
+      beto.enviar({'tipo': 'listo', 'listo': true});
+      final p = await ana.esperarQue((m) => m['tipo'] == 'partida', que: 'partida');
+      expect(p['partida']['msRestantes'], isNull);
     });
 
     test('si el único que faltaba sale, los demás empiezan', () async {
@@ -547,10 +594,14 @@ void partidaPorWebSocket() {
       expect(s['estado'], 'lobby');
       expect(lobby.sala(codigo)!.jugadores.single.nametag, 'Ana');
 
-      // El que abandonó queda vetado: ya no puede volver a entrar a la sala.
+      // Esa partida ya terminó: el que abandonó puede volver a entrar y
+      // jugar la siguiente de la sala.
       final beto2 = await Cliente.de('Beto');
       beto2.enviar({'tipo': 'unirse', 'codigo': codigo});
-      await beto2.esperarError('vetado');
+      final vuelta = await beto2.esperarSala((s) => jugadores(s).length == 2);
+      expect(vuelta['estado'], 'lobby');
+      expect(jugadores(vuelta).map((j) => j['nametag']), ['Ana', 'Beto']);
+      expect(lobby.sala(codigo)!.vetados, isEmpty);
     });
 
     test('con 3 jugadores, si uno abandona los demás siguen', () async {
@@ -562,6 +613,19 @@ void partidaPorWebSocket() {
       await carla.cerrar();
       await esperarPartida(ana, (p) => jugadorP(p, 'Carla')['estado'] == 'abandono', que: 'abandono');
       expect(lobby.sala(codigo)!.partida!.fase, FasePartida.jugando);
+
+      // Mientras esa partida siga, el que la dejó a medias no puede volver.
+      final carla2 = await Cliente.de('Carla');
+      carla2.enviar({'tipo': 'unirse', 'codigo': codigo});
+      await carla2.esperarError('vetado');
+
+      // Al terminar (Beto se rinde y gana Ana), la sala la recibe de nuevo.
+      beto.enviar({'tipo': 'conceder'});
+      await ana.esperar('partida_terminada');
+      await ana.esperarSala((s) => s['estado'] == 'lobby');
+      carla2.enviar({'tipo': 'unirse', 'codigo': codigo});
+      final vuelta = await carla2.esperarSala((s) => jugadores(s).length == 3);
+      expect(jugadores(vuelta).map((j) => j['nametag']), ['Ana', 'Beto', 'Carla']);
     });
 
     test('salir de la sala en plena partida es conceder', () async {
@@ -576,7 +640,151 @@ void partidaPorWebSocket() {
       expect((fin['resultados'] as List).last, containsPair('estado', 'concedio'));
     });
   });
+
+
+  group('ranking ELO', () {
+    test('una partida que dura lo suficiente puntúa y avisa a la sala', () async {
+      final ana = await Cliente.de('Ana');
+      final beto = await Cliente.de('Beto');
+      final carla = await Cliente.de('Carla');
+      final todos = [ana, beto, carla];
+      await partidaEnRonda1(todos);
+      await pasarRondas(todos, hasta: rondasMinimasParaPuntuar);
+
+      // Se rinden los dos: gana Ana y los otros empatan en el último puesto.
+      beto.enviar({'tipo': 'conceder'});
+      await esperarPartida(ana, (p) => jugadorP(p, 'Beto')['estado'] == 'concedio');
+      carla.enviar({'tipo': 'conceder'});
+      await ana.esperar('partida_terminada');
+
+      final cambios = ((await ana.esperar('ranking'))['cambios'] as List).cast<Msg>();
+      expect(
+        {for (final c in cambios) c['nametag']: [c['elo'], c['cambio']]},
+        {
+          'Ana': [1216, 16],
+          'Beto': [1192, -8],
+          'Carla': [1192, -8],
+        },
+        reason: 'lo que gana Ana lo pierden los otros dos a medias',
+      );
+      expect(await rankingDe('Ana'), containsPair('ganadas', 1));
+    });
+
+    test('rendirse enseguida no puntúa: no se puede inflar el ELO', () async {
+      final ana = await Cliente.de('Ana');
+      final beto = await Cliente.de('Beto');
+      final codigo = await partidaEnRonda1([ana, beto]);
+
+      beto.enviar({'tipo': 'conceder'});
+      await ana.esperar('partida_terminada');
+      await ana.esperarSala((s) => s['estado'] == 'lobby');
+
+      expect(await rankingTabla(), isEmpty, reason: 'ronda 1 < 3: no cuenta');
+      expect(lobby.sala(codigo), isNotNull, reason: 'la sala sigue para la revancha');
+    });
+
+    test('el que va ganando y se sale pierde rating igual', () async {
+      final ana = await Cliente.de('Ana');
+      final beto = await Cliente.de('Beto');
+      final codigo = await partidaEnRonda1([ana, beto]);
+      await pasarRondas([ana, beto], hasta: rondasMinimasParaPuntuar);
+
+      // Beto va en cabeza: se le da por completada una zona que puntúa.
+      final partida = lobby.sala(codigo)!.partida!;
+      final jBeto = partida.jugadores.firstWhere((j) => j.nametag == 'Beto');
+      final zona = jBeto.tablero.zonas.entries
+          .firstWhere((e) => (e.value.tipo.puntuaciones[1] ?? 0) > 0);
+      jBeto.lugares[zona.key] = 1;
+      expect(jBeto.puntos, greaterThan(0), reason: 'va ganando');
+      expect(
+        partida.jugadores.firstWhere((j) => j.nametag == 'Ana').puntos,
+        0,
+        reason: 'Ana va perdiendo',
+      );
+
+      // Y aun así se sale de la sala: eso es conceder.
+      beto.enviar({'tipo': 'salir'});
+      await beto.esperar('saliste');
+      final fin = await ana.esperar('partida_terminada');
+
+      final res = (fin['resultados'] as List).cast<Msg>();
+      expect(
+        res.map((r) => [r['nametag'], r['posicion'], r['puntos']]),
+        [
+          ['Ana', 1, 0],
+          ['Beto', 2, jBeto.puntos],
+        ],
+        reason: 'ir ganando no salva al que se va: queda detrás',
+      );
+
+      await ana.esperar('ranking');
+      final tabla = await rankingTabla();
+      expect(
+        {for (final f in tabla) f['nametag']: f['elo']},
+        {'Ana': 1216, 'Beto': 1184},
+      );
+    });
+
+    test('si el ranking falla, la sala sigue sana y se puede jugar otra', () async {
+      lobby.alTerminarPartida = (_) => throw StateError('base de datos caída');
+      final ana = await Cliente.de('Ana');
+      final beto = await Cliente.de('Beto');
+      final codigo = await partidaEnRonda1([ana, beto]);
+      await pasarRondas([ana, beto], hasta: rondasMinimasParaPuntuar);
+
+      beto.enviar({'tipo': 'conceder'});
+      await ana.esperar('partida_terminada');
+
+      // Lo que importa: la sala volvió al lobby y admite la revancha.
+      await ana.esperarSala((s) => s['estado'] == 'lobby');
+      expect(lobby.sala(codigo)!.partida, isNull);
+      expect(lobby.sala(codigo)!.estado, EstadoSala.lobby);
+      ana.enviar({'tipo': 'listo', 'listo': true});
+      await ana.esperarSala((s) => jugador(s, 'Ana')['listo'] == true);
+      // Y el servidor sigue contestando por HTTP.
+      expect(await rankingTabla(), isEmpty);
+    });
+
+    test('/ranking pide sesión', () async {
+      final res = await http.get(Uri.parse('http://127.0.0.1:${server.port}/ranking'));
+      expect(res.statusCode, 401);
+    });
+
+    test('/account/me trae el ELO de la cuenta', () async {
+      final res = await http.get(
+        Uri.parse('http://127.0.0.1:${server.port}/account/me'),
+        headers: {'authorization': 'Bearer ${await token('Ana')}'},
+      );
+      expect(res.statusCode, 200);
+      expect(jsonDecode(res.body)['user'], containsPair('elo', 1200));
+    });
+  });
 }
+
+/// Todos pasan ronda tras ronda hasta llegar a la ronda [hasta].
+Future<void> pasarRondas(List<Cliente> todos, {required int hasta}) async {
+  for (var ronda = 1; ronda < hasta; ronda++) {
+    for (final c in todos) {
+      c.enviar({'tipo': 'pasar'});
+    }
+    await esperarPartida(todos.first, (p) => p['ronda'] == ronda + 1,
+        que: 'ronda ${ronda + 1}');
+  }
+}
+
+/// La tabla de clasificación tal y como la devuelve `GET /ranking`.
+Future<List<Msg>> rankingTabla() async {
+  final res = await http.get(
+    Uri.parse('http://127.0.0.1:${server.port}/ranking'),
+    headers: {'authorization': 'Bearer ${await token('Ana')}'},
+  );
+  expect(res.statusCode, 200, reason: res.body);
+  return (jsonDecode(res.body)['ranking'] as List).cast<Msg>();
+}
+
+/// La fila de [nametag] en el ranking.
+Future<Msg> rankingDe(String nametag) async =>
+    (await rankingTabla()).firstWhere((f) => f['nametag'] == nametag);
 
 /// Intenta iniciar sesión con [nametag] (ya registrado).
 Future<http.Response> intentarLogin(String nametag) => http.post(

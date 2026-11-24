@@ -37,11 +37,19 @@ class Sala {
   final int maxJugadores;
   EstadoSala estado = EstadoSala.lobby;
 
+  /// Segundos que dura cada ronda, elegidos por el anfitrión. 0 = sin reloj
+  /// (lo normal): la ronda dura hasta que todos jueguen o pasen. Para poner
+  /// los números iniciales se da el doble de tiempo.
+  int segundosTurno;
+
   /// En orden de llegada.
   final List<JugadorSala> jugadores = [];
 
-  /// Usuarios que abandonaron una partida de esta sala (se desconectaron y
-  /// no volvieron a tiempo): ya no pueden volver a entrar.
+  /// Usuarios que abandonaron la partida en curso (se desconectaron y no
+  /// volvieron a tiempo): no pueden volver a entrar mientras esa partida
+  /// siga, para no dejar a medias a los que quedaron jugando. Al terminar
+  /// la partida se vacía: en la siguiente de la sala vuelven a ser
+  /// bienvenidos.
   final Set<String> vetados = {};
 
   /// La partida en curso (solo con [estado] == jugando).
@@ -51,6 +59,7 @@ class Sala {
     required this.codigo,
     required this.minJugadores,
     required this.maxJugadores,
+    this.segundosTurno = 0,
   });
 
   JugadorSala? jugador(String userId) {
@@ -76,6 +85,7 @@ class Sala {
     'estado': estado.name,
     'minJugadores': minJugadores,
     'maxJugadores': maxJugadores,
+    'segundosTurno': segundosTurno,
     if (jugadores.isNotEmpty) 'nivel': nivel,
     'jugadores': [for (final j in jugadores) j.toJson()],
   };

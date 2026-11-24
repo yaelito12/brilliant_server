@@ -21,6 +21,13 @@ abstract final class CodigoCierre {
   static const apagando = 4000;
 }
 
+/// Segundos por ronda que ofrece la app al anfitrión (0 = sin reloj). El
+/// servidor acepta además cualquier otro valor entre [minSegundosTurno] y
+/// [maxSegundosTurno] (por si se configura otro por entorno).
+const opcionesSegundosTurno = [0, 30, 60, 90, 120];
+const minSegundosTurno = 10;
+const maxSegundosTurno = 600;
+
 /// Letras y números sin los que se confunden (0/O, 1/I/L).
 const alfabetoCodigo = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const largoCodigo = 6;

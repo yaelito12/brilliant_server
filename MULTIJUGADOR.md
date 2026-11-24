@@ -21,6 +21,7 @@ Estado: **completo** (servidor y app: lobby, partida, desconexiones y resultados
 | `crear_sala` | `nivel` (1-4) | Crea una sala con código y entra en ella. |
 | `unirse` | `codigo` | Entra a una sala (el código no distingue mayúsculas ni espacios) y juega el mapa de la sala. Si manda `nivel`, se ignora. |
 | `elegir_mapa` | `nivel` | Solo el anfitrión: cambia el mapa de la sala para todos y quita el "listo" de todos. |
+| `elegir_tiempo` | `segundos` | Solo el anfitrión: reloj por ronda. `0` = sin reloj (lo normal); si no, entre 10 y 600 segundos (la app ofrece 30, 60, 90 y 120). Cambia para todos y quita el "listo" de todos. Error `tiempo_invalido` si el valor no sirve. |
 | `listo` | `listo` (bool) | Marca o desmarca "listo". |
 | `salir` | — | Sale de la sala. Responde `{"tipo":"saliste"}`. |
 | `ping` | — | Responde `{"tipo":"pong"}` (además del ping propio de WebSocket). |
@@ -44,6 +45,7 @@ Estado: **completo** (servidor y app: lobby, partida, desconexiones y resultados
 {
   "codigo": "K7M2QX", "estado": "lobby" | "jugando",
   "minJugadores": 2, "maxJugadores": 6, "nivel": 2,
+  "segundosTurno": 0,                          // 0 = sin reloj (lo eligió el anfitrión)
   "jugadores": [{"id": "...", "nametag": "Ana", "nivel": 2, "listo": true, "conectado": true}]
 }
 ```
@@ -55,7 +57,8 @@ El evento `desconectado` trae además `graciaSegundos`: cuántos segundos tiene 
 ```json
 {
   "fase": "iniciales" | "jugando" | "terminada",
-  "ronda": 3, "maxRondas": 100, "puntosMeta": 26, "dados": [2, 5], "msRestantes": 41250,
+  "ronda": 3, "maxRondas": 100, "puntosMeta": 26, "dados": [2, 5],
+  "msRestantes": null,                         // null = sin reloj; si no, lo que falta de la ronda
   "jugadores": [{
     "id": "...", "nametag": "Ana", "nivel": 2,
     "estado": "jugando" | "concedio" | "abandono",
@@ -75,8 +78,8 @@ completas, cada una como `{"zona","lugar","puntos"}`), `paso`, `desconectado` (c
 
 Códigos de error: `mapa_invalido`, `sala_no_encontrada`, `sala_llena`, `partida_en_curso`,
 `ya_en_sala`, `no_en_sala`, `solo_anfitrion`, `mensaje_invalido`, `mensaje_desconocido`, `sin_partida`,
-`no_es_momento`, `iniciales_invalidos`, `jugada_invalida`, `vetado` (abandonó una partida de esa
-sala y ya no puede volver a entrar).
+`no_es_momento`, `iniciales_invalidos`, `jugada_invalida`, `vetado` (abandonó la partida que la
+sala sigue jugando; puede volver a entrar cuando esa partida termine).
 
 ## Reglas del lobby
 
@@ -92,10 +95,14 @@ sala y ya no puede volver a entrar).
 
 - **Cada jugador tiene su propio tablero** (del mismo mapa) y **todos usan los mismos dados**.
   Los tira el servidor (`Random.secure`) y nunca manda una semilla: nadie puede saber los próximos.
-- **Números iniciales:** 90 s (`INITIAL_VALUES_SECONDS`) para poner los 6. Si no, el servidor pone
-  números válidos al azar.
+- **El reloj lo elige el anfitrión** de cada sala (`elegir_tiempo`): `0` = sin reloj (lo normal) o
+  los segundos que dure cada ronda. `TURN_SECONDS` solo fija con qué valor empiezan las salas
+  nuevas. Con reloj, para los números iniciales se da el doble de tiempo que para una ronda
+  (o `INITIAL_VALUES_SECONDS`, si está configurado).
+- **Números iniciales:** sin reloj se espera a que todos pongan sus 6. Con reloj, al acabarse el
+  tiempo el servidor pone números válidos al azar a quien no puso los suyos.
 - **Rondas simultáneas:** cada uno coloca o pasa. La ronda termina cuando todos los conectados
-  jugaron, o a los 60 s (`TURN_SECONDS`): los que faltan pasan.
+  jugaron; sin reloj no hay más límite, y con reloj, al acabarse, los que faltan pasan.
 - **El servidor valida cada jugada** con `brilliant_reglas` (el mismo código de la app) y calcula
   los puntos. Lo que diga la app sobre puntos se ignora.
 - **Puntos por lugar:** el 1.º en completar una zona (mismo id, por ejemplo `az1`) gana los puntos
@@ -116,7 +123,7 @@ sala y ya no puede volver a entrar).
 | No vuelve a tiempo | Sale de la sala (evento `abandono`). |
 | Se cae **en plena partida** | La ronda **lo espera**: a nadie se le pasan los turnos solos. Tiene 10 s (`RECONNECT_GRACE_GAME_SECONDS`) para volver. Si no queda nadie conectado, las rondas avanzan solo por tiempo. |
 | Vuelve a la partida (antes de 10 s) | Recibe `autenticado` y un `partida` con su tablero, los dados de la ronda y si ya jugó; sigue jugando. |
-| No vuelve a la partida a tiempo | Cuenta como **abandono**: pierde, queda al final de la clasificación y **queda vetado de la sala** (error `vetado` si intenta volver a unirse). Si solo queda un jugador, gana. |
+| No vuelve a la partida a tiempo | Cuenta como **abandono**: pierde, queda al final de la clasificación y sale de la sala. Mientras esa partida siga, no puede volver a unirse (error `vetado`), para no dejar a medias a los que quedaron jugando; **al terminar la partida el veto se levanta** y puede entrar otra vez con el código para jugar la siguiente. Si solo queda un jugador, gana. |
 | Se reinicia el servidor | Las salas y partidas viven en memoria y se pierden (las cuentas no). |
 | Abre la cuenta en otra conexión | La vieja recibe el error `sesion_reemplazada` y se cierra con código 4002; la nueva conserva la sala. |
 | Intenta entrar con su cuenta en **otro dispositivo** | No se puede mientras esta conexión esté abierta (login 409 `sesion_activa`). Si cierra sesión o borra la cuenta, esta conexión recibe el error `sesion_cerrada` y el cierre 4004. |
