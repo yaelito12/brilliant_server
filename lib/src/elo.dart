@@ -9,9 +9,24 @@ import 'dart:math';
 /// nota ni al mostrarlo ni al sumarlo.
 const _escala = 100;
 
-/// Rating con el que empieza toda cuenta nueva (1200, el estándar del
-/// ajedrez), en centésimas.
-const eloInicial = 1200 * _escala;
+/// Rating con el que empieza toda cuenta nueva, tal y como se le enseña al
+/// jugador: **0**.
+///
+/// El ajedrez arranca en 1200 para no tener que enseñar números negativos,
+/// pero al cálculo le da igual el punto de partida: solo cuentan las
+/// diferencias entre jugadores, así que empezar todos en 0 da exactamente
+/// los mismos emparejamientos y los mismos cambios que empezar todos en
+/// 1200. Lo que cambia es lo que se lee: con 0, el rating dice directamente
+/// cuánto has ganado o perdido desde que empezaste, y quien no ha jugado
+/// nada tiene 0 en vez de un número que parece sacado de la nada.
+///
+/// Como contrapartida, el rating **puede ser negativo** (quien pierde desde
+/// el principio baja de 0). Está previsto: se guarda, se muestra y se ordena
+/// igual que cualquier otro valor.
+const eloInicialVisible = 0;
+
+/// El mismo rating inicial, en centésimas (lo que se guarda).
+const eloInicial = eloInicialVisible * _escala;
 
 /// El rating tal y como se le enseña al jugador.
 int eloVisible(int rating) => (rating / _escala).round();

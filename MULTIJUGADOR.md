@@ -11,7 +11,10 @@ Estado: **completo** (servidor y app: lobby, partida, desconexiones y resultados
 2. Antes de 10 s, mandar `{"tipo":"auth","token":"<accessToken>"}`.
    El token va en un mensaje, no en la URL (las URLs quedan en logs) ni en una cabecera
    (Flutter Web no deja poner cabeceras a un WebSocket).
-3. Respuesta: `{"tipo":"autenticado","user":{id,nametag},"sala":<sala>|null}`.
+3. Respuesta: `{"tipo":"autenticado","user":{id,nametag,elo},"sala":<sala>|null}`.
+   `elo` es el rating de la cuenta ya redondeado (**0** si todavía no jugó ninguna partida
+   puntuable), para poder mostrarlo desde que se entra. Puede ser negativo: toda cuenta
+   empieza en 0 y quien pierde baja de ahí.
    Si `sala` no es null, el jugador ya estaba en una sala (se había caído) y vuelve a ella.
 
 ## Mensajes del cliente
@@ -46,7 +49,10 @@ Estado: **completo** (servidor y app: lobby, partida, desconexiones y resultados
   "codigo": "K7M2QX", "estado": "lobby" | "jugando",
   "minJugadores": 2, "maxJugadores": 6, "nivel": 2,
   "segundosTurno": 0,                          // 0 = sin reloj (lo eligió el anfitrión)
-  "jugadores": [{"id": "...", "nametag": "Ana", "nivel": 2, "listo": true, "conectado": true}]
+  "jugadores": [{
+    "id": "...", "nametag": "Ana", "elo": 16,    // rating de ahora, para mostrar junto al nombre
+    "nivel": 2, "listo": true, "conectado": true
+  }]
 }
 ```
 
@@ -61,6 +67,7 @@ El evento `desconectado` trae además `graciaSegundos`: cuántos segundos tiene 
   "msRestantes": null,                         // null = sin reloj; si no, lo que falta de la ronda
   "jugadores": [{
     "id": "...", "nametag": "Ana", "nivel": 2,
+    "elo": 16,                                 // con el que entró a ESTA partida (no cambia al jugar)
     "estado": "jugando" | "concedio" | "abandono",
     "conectado": true, "yaJugo": false, "puntos": 11, "completo": false,
     "celdas": [[0, 2, 1], [1, 5, 2]],          // [fila, columna, número]
@@ -69,7 +76,14 @@ El evento `desconectado` trae además `graciaSegundos`: cuántos segundos tiene 
 }
 ```
 
-`resultados`: `[{"id","nametag","nivel","puntos","estado","posicion"}]`, ya ordenados.
+`resultados`: `[{"id","nametag","nivel","elo","puntos","estado","posicion"}]`, ya ordenados.
+`elo` es el rating con el que el jugador **entró** a la partida; el de después llega en el
+mensaje `ranking`.
+
+Al terminar una partida puntuable llega `{"tipo":"ranking","cambios":[{id,nametag,elo,cambio}]}`
+con el rating nuevo de cada jugador y cuánto se movió, y justo después un `sala` con esos
+mismos ratings ya puestos en `jugadores[].elo`: la sala enseña los números nuevos sin que
+nadie tenga que salir y volver a entrar.
 
 Eventos de partida: `iniciales`, `ronda` (con `pasaronPorTiempo` si a alguien se le acabó el
 tiempo), `jugada` (con `puntosGanados`, `completo` y `zonas`: las zonas que esa jugada dejó

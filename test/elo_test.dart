@@ -105,6 +105,49 @@ void main() {
     });
   });
 
+  group('empezar en cero', () {
+    test('una cuenta nueva vale 0', () {
+      expect(eloInicialVisible, 0);
+      expect(eloInicial, 0);
+      expect(eloVisible(eloInicial), 0);
+    });
+
+    test('el punto de partida no cambia ningún resultado', () {
+      // Lo que mueve el rating son las DIFERENCIAS, no el valor absoluto:
+      // la misma partida jugada desde 0 o desde 1200 da los mismos cambios.
+      // Por eso se pudo pasar de 1200 a 0 sin tocar el cálculo.
+      for (final base in [0, 1200, -500, 3000]) {
+        final c = cambiosElo([
+          j('ana', 1, base),
+          j('beto', 2, base),
+          j('carla', 3, base + 200),
+        ]);
+        expect(c, cambiosElo([
+          j('ana', 1, 0),
+          j('beto', 2, 0),
+          j('carla', 3, 200),
+        ]), reason: 'partiendo de $base');
+      }
+    });
+
+    test('desde 0 se puede bajar a negativo y sigue cuadrando', () {
+      var ana = eloInicial;
+      var beto = eloInicial;
+      for (var i = 0; i < 10; i++) {
+        final c = cambiosElo([
+          (id: 'ana', posicion: 2, elo: ana),
+          (id: 'beto', posicion: 1, elo: beto),
+        ]);
+        ana += c['ana']!;
+        beto += c['beto']!;
+        expect(ana + beto, 0, reason: 'partida $i: la suma sigue siendo 0');
+      }
+      expect(eloVisible(ana), lessThan(0), reason: 'perdió 10 seguidas');
+      expect(eloVisible(beto), greaterThan(0));
+      expect(eloVisible(ana), -eloVisible(beto));
+    });
+  });
+
   group('casos raros', () {
     test('un solo jugador no mueve nada', () {
       expect(cambiosElo([j('ana', 1)]), {'ana': 0});
@@ -121,10 +164,12 @@ void main() {
     });
 
     test('eloVisible redondea las centésimas', () {
-      expect(eloVisible(eloInicial), 1200);
-      expect(eloVisible(punto(1215.4)), 1215);
-      expect(eloVisible(punto(1215.6)), 1216);
+      expect(eloVisible(eloInicial), 0, reason: 'toda cuenta empieza en 0');
+      expect(eloVisible(punto(15.4)), 15);
+      expect(eloVisible(punto(15.6)), 16);
+      // Negativo: normal, empezando en 0 quien pierde baja de ahí.
       expect(eloVisible(punto(-16)), -16);
+      expect(eloVisible(punto(-15.6)), -16);
     });
   });
 }

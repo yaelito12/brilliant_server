@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../app.dart' show Usuario;
+import '../elo.dart' show eloInicialVisible;
 import 'partida.dart';
 
 enum EstadoSala { lobby, jugando }
@@ -10,6 +11,12 @@ class JugadorSala {
   final String id;
   final String nametag;
 
+  /// Rating ELO del jugador, ya redondeado a lo que se le enseña. Viaja con
+  /// la sala para poder mostrarlo al lado de cada nombre. Se refresca al
+  /// terminar cada partida puntuable, así que la sala siempre enseña el
+  /// rating de ahora y no el de cuando se entró.
+  int elo;
+
   /// Número del mapa (nivel oficial). Es el mismo para toda la sala.
   int nivel;
   bool listo = false;
@@ -18,11 +25,14 @@ class JugadorSala {
   /// Mientras está desconectado: cuenta atrás para sacarlo de la sala.
   Timer? temporizadorSalida;
 
-  JugadorSala(Usuario u, this.nivel) : id = u.id, nametag = u.nametag;
+  JugadorSala(Usuario u, this.nivel, {this.elo = eloInicialVisible})
+    : id = u.id,
+      nametag = u.nametag;
 
   Map<String, Object?> toJson() => {
     'id': id,
     'nametag': nametag,
+    'elo': elo,
     'nivel': nivel,
     'listo': listo,
     'conectado': conectado,

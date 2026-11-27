@@ -29,9 +29,10 @@ void main() {
 
   tearDown(() => db.close());
 
-  test('una cuenta nueva vale 1200 y no ocupa fila', () {
+  test('una cuenta nueva vale 0 y no ocupa fila', () {
     final id = cuenta('Ana');
-    expect(ranking.de(id), 1200);
+    expect(ranking.de(id), eloInicialVisible);
+    expect(ranking.de(id), 0);
     expect(ranking.tabla(), isEmpty);
   });
 
@@ -41,14 +42,15 @@ void main() {
 
     final cambios = ranking.aplicar([puesto('Ana', 1), puesto('Beto', 2)]);
 
+    // Empezando los dos en 0: el ganador queda en +16 y el otro en -16.
     expect(cambios.map((c) => [c.nametag, c.elo, c.cambio]), [
-      ['Ana', 1216, 16],
-      ['Beto', 1184, -16],
+      ['Ana', 16, 16],
+      ['Beto', -16, -16],
     ]);
     final tabla = ranking.tabla();
     expect(tabla.map((f) => [f.nametag, f.elo, f.partidas, f.ganadas]), [
-      ['Ana', 1216, 1, 1],
-      ['Beto', 1184, 1, 0],
+      ['Ana', 16, 1, 1],
+      ['Beto', -16, 1, 0],
     ]);
   });
 
@@ -56,7 +58,8 @@ void main() {
     for (final n in ['Ana', 'Beto', 'Carla', 'Dani']) {
       cuenta(n);
     }
-    const total = 4 * 1200;
+    // Todos empiezan en 0, así que el total es 0 y tiene que seguir siéndolo.
+    const total = 4 * eloInicialVisible;
     for (var i = 0; i < 25; i++) {
       // Posiciones que van rotando, para mover bien los ratings.
       ranking.aplicar([

@@ -130,6 +130,7 @@ void main() {
     // El mismo enganche del ranking que monta bin/server.dart.
     lobby.alTerminarPartida = (partida) =>
         apuntarClasificacion(app.ranking, partida.resultados);
+    lobby.eloDe = app.ranking.de;
     app
       ..webSocket = servidorWs.handler
       ..alCerrarSesiones = servidorWs.revisarSesiones;
@@ -207,6 +208,8 @@ void main() {
       expect(jugadores(creada).single, {
         'id': isA<String>(),
         'nametag': 'Ana',
+        // Cuenta nueva: entra a la sala con el rating inicial.
+        'elo': eloInicialVisible,
         'nivel': 2,
         'listo': false,
         'conectado': true,
@@ -661,9 +664,10 @@ void partidaPorWebSocket() {
       expect(
         {for (final c in cambios) c['nametag']: [c['elo'], c['cambio']]},
         {
-          'Ana': [1216, 16],
-          'Beto': [1192, -8],
-          'Carla': [1192, -8],
+          // Las tres cuentas empiezan en 0.
+          'Ana': [16, 16],
+          'Beto': [-8, -8],
+          'Carla': [-8, -8],
         },
         reason: 'lo que gana Ana lo pierden los otros dos a medias',
       );
@@ -721,7 +725,7 @@ void partidaPorWebSocket() {
       final tabla = await rankingTabla();
       expect(
         {for (final f in tabla) f['nametag']: f['elo']},
-        {'Ana': 1216, 'Beto': 1184},
+        {'Ana': 16, 'Beto': -16},
       );
     });
 
@@ -745,6 +749,71 @@ void partidaPorWebSocket() {
       expect(await rankingTabla(), isEmpty);
     });
 
+    test('el ELO de cada jugador viaja con la sala y con la partida', () async {
+      final ana = await Cliente.de('Ana');
+      final beto = await Cliente.de('Beto');
+      final codigo = await salaCon(ana, [beto]);
+
+      // Cuentas nuevas: las dos salen con el rating inicial, y se ve sin
+      // tener que terminar ninguna partida.
+      final sala = await ana.esperarSala((s) => jugadores(s).length == 2);
+      expect(
+        {for (final j in jugadores(sala)) j['nametag']: j['elo']},
+        {'Ana': eloInicialVisible, 'Beto': eloInicialVisible},
+      );
+
+      // Y sigue ahí al empezar a jugar: la partida se queda con el rating
+      // con el que cada uno llegó a la mesa.
+      for (final c in [ana, beto]) {
+        c.enviar({'tipo': 'listo', 'listo': true});
+      }
+      final partida = await esperarPartida(ana, (p) => p['fase'] == 'iniciales');
+      expect(jugadorP(partida, 'Ana')['elo'], eloInicialVisible);
+      expect(jugadorP(partida, 'Beto')['elo'], eloInicialVisible);
+      expect(lobby.sala(codigo), isNotNull);
+    });
+
+    test('al terminar, la sala se queda con el ELO nuevo de cada uno', () async {
+      final ana = await Cliente.de('Ana');
+      final beto = await Cliente.de('Beto');
+      await partidaEnRonda1([ana, beto]);
+      await pasarRondas([ana, beto], hasta: rondasMinimasParaPuntuar);
+
+      beto.enviar({'tipo': 'conceder'});
+      await ana.esperar('partida_terminada');
+      await ana.esperar('ranking');
+
+      // Lo que importa: sin salir ni volver a entrar, la sala ya enseña los
+      // ratings de después de la partida (ganó Ana, perdió Beto).
+      final sala = await ana.esperarSala((s) => jugador(s, 'Ana')['elo'] != eloInicialVisible);
+      expect(
+        {for (final j in jugadores(sala)) j['nametag']: j['elo']},
+        {'Ana': 16, 'Beto': -16},
+      );
+      // Y es lo mismo que quedó guardado: lo que se ve no puede discrepar
+      // de la tabla.
+      expect(
+        {for (final f in await rankingTabla()) f['nametag']: f['elo']},
+        {'Ana': 16, 'Beto': -16},
+      );
+    });
+
+    test('el ELO que trae la sala es el de la cuenta, no el inicial', () async {
+      // Ana juega una partida y sube; luego crea otra sala desde cero.
+      final ana = await Cliente.de('Ana');
+      final beto = await Cliente.de('Beto');
+      await partidaEnRonda1([ana, beto]);
+      await pasarRondas([ana, beto], hasta: rondasMinimasParaPuntuar);
+      beto.enviar({'tipo': 'conceder'});
+      await ana.esperar('partida_terminada');
+      await ana.esperar('ranking');
+
+      ana.enviar({'tipo': 'salir'});
+      await ana.esperar('saliste');
+      ana.enviar({'tipo': 'crear_sala', 'nivel': 1});
+      final sala = await ana.esperarSala((s) => jugadores(s).length == 1);
+      expect(jugador(sala, 'Ana')['elo'], 16, reason: 'entra con lo que ganó');
+    });
     test('/ranking pide sesión', () async {
       final res = await http.get(Uri.parse('http://127.0.0.1:${server.port}/ranking'));
       expect(res.statusCode, 401);
@@ -756,7 +825,7 @@ void partidaPorWebSocket() {
         headers: {'authorization': 'Bearer ${await token('Ana')}'},
       );
       expect(res.statusCode, 200);
-      expect(jsonDecode(res.body)['user'], containsPair('elo', 1200));
+      expect(jsonDecode(res.body)['user'], containsPair('elo', 0));
     });
   });
 }

@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:brilliant_reglas/brilliant_reglas.dart';
 
+import '../elo.dart' show eloInicialVisible;
 import 'protocolo.dart';
 
 enum FasePartida {
@@ -63,6 +64,12 @@ class ConfigPartida {
 class JugadorPartida {
   final String id;
   final String nametag;
+
+  /// Rating ELO con el que el jugador empezó esta partida, ya redondeado a
+  /// lo que se le enseña. Se queda fijo mientras se juega: el rating nuevo
+  /// se calcula al terminar, y hasta entonces lo que se muestra al lado de
+  /// cada nombre es con lo que cada uno llegó a la mesa.
+  final int elo;
   final Nivel nivel;
   Tablero tablero;
   final Map<Coordenada, int> celdas = {};
@@ -75,8 +82,12 @@ class JugadorPartida {
   /// Lugar en que completó cada zona (1 = primero de todos).
   final Map<String, int> lugares = {};
 
-  JugadorPartida({required this.id, required this.nametag, required this.nivel})
-    : tablero = nivel.construirTablero();
+  JugadorPartida({
+    required this.id,
+    required this.nametag,
+    required this.nivel,
+    this.elo = eloInicialVisible,
+  }) : tablero = nivel.construirTablero();
 
   bool get activo => estado == EstadoJugador.jugando;
   bool get completo => tablero.estaCompleto;
@@ -89,6 +100,7 @@ class JugadorPartida {
   Map<String, Object?> toJson() => {
     'id': id,
     'nametag': nametag,
+    'elo': elo,
     'nivel': nivel.numero,
     'estado': estado.name,
     'conectado': conectado,
@@ -431,6 +443,11 @@ class Partida {
         'id': j.id,
         'nametag': j.nametag,
         'nivel': j.nivel.numero,
+        // El rating con el que entró a la partida. El de después lo manda el
+        // ranking aparte (mensaje `ranking`), porque aquí todavía no se ha
+        // calculado: así la clasificación se puede mostrar enseguida y el
+        // rating nuevo se añade cuando llega.
+        'elo': j.elo,
         'puntos': j.puntos,
         'estado': j.estado.name,
         'posicion': empata ? res.last['posicion'] : i + 1,

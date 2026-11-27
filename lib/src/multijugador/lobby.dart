@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:brilliant_reglas/brilliant_reglas.dart' show nivelPorNumero;
 
 import '../app.dart' show Usuario;
+import '../elo.dart' show eloInicialVisible;
 import 'partida.dart';
 import 'protocolo.dart';
 import 'sala.dart';
@@ -94,6 +95,27 @@ class Lobby {
   final _conexionDe = <String, Conexion>{}; // userId -> conexión activa
   final _usuarioDe = Map<Conexion, Usuario>.identity();
 
+  /// Rating ELO de una cuenta, ya redondeado a lo que se le enseña. Lo pone
+  /// el servidor al arrancar, igual que [alTerminarPartida]: el lobby no
+  /// sabe de base de datos. Si no hay nadie que lo conteste, todos salen con
+  /// el rating inicial, que es lo que vale una cuenta sin partidas.
+  int Function(String userId)? eloDe;
+
+  /// Rating de [userId] para mostrar, o el inicial si todavía no se sabe.
+  ///
+  /// Va dentro de un try porque consultarlo toca la base de datos y eso
+  /// puede fallar por motivos que no son culpa de nadie (disco, base
+  /// bloqueada). Quedarse sin el rating de un jugador solo afecta a lo que
+  /// se ve; no poder entrar a una sala, sí.
+  int _elo(String userId) {
+    try {
+      return eloDe?.call(userId) ?? eloInicialVisible;
+    } catch (e) {
+      stderr.writeln('No se pudo leer el ELO de $userId: $e');
+      return eloInicialVisible;
+    }
+  }
+
   /// Se llama al terminar una partida que cuenta para el ranking, con la
   /// partida ya cerrada y la sala ya devuelta al lobby. Devuelve cómo quedó
   /// el ELO de cada jugador, para avisar a los que siguen en la sala.
@@ -132,7 +154,9 @@ class Lobby {
     final j = sala?.jugador(u.id);
     c.enviar({
       'tipo': 'autenticado',
-      'user': {'id': u.id, 'nametag': u.nametag},
+      // Con el ELO: así la app puede mostrar el rating de uno mismo desde
+      // que entra, sin tener que pedirlo aparte ni esperar a una partida.
+      'user': {'id': u.id, 'nametag': u.nametag, 'elo': _elo(u.id)},
       'sala': sala?.toJson(),
     });
     if (sala != null && j != null && !j.conectado) {
@@ -257,7 +281,7 @@ class Lobby {
       // cambia desde la sala.
       segundosTurno: config.partida.tiempoTurno?.inSeconds ?? 0,
     );
-    sala.jugadores.add(JugadorSala(u, nivel));
+    sala.jugadores.add(JugadorSala(u, nivel, elo: _elo(u.id)));
     _salas[sala.codigo] = sala;
     _salaDe[u.id] = sala;
     _difundir(sala, evento: {'tipo': 'creada', 'nametag': u.nametag});
@@ -290,7 +314,7 @@ class Lobby {
     if (sala.llena) {
       throw ErrorProtocolo('sala_llena', 'La sala ya tiene ${sala.maxJugadores} jugadores.');
     }
-    sala.jugadores.add(JugadorSala(u, sala.nivel));
+    sala.jugadores.add(JugadorSala(u, sala.nivel, elo: _elo(u.id)));
     _salaDe[u.id] = sala;
     _difundir(sala, evento: {'tipo': 'unido', 'nametag': u.nametag});
   }
@@ -387,7 +411,12 @@ class Lobby {
       random: _random,
       jugadores: [
         for (final j in sala.jugadores)
-          JugadorPartida(id: j.id, nametag: j.nametag, nivel: nivelPorNumero(j.nivel)!),
+          JugadorPartida(
+            id: j.id,
+            nametag: j.nametag,
+            elo: j.elo,
+            nivel: nivelPorNumero(j.nivel)!,
+          ),
       ],
       difundir: (msg) => _enviarATodos(sala, msg),
       alTerminar: (_) => _finDePartida(sala),
@@ -445,9 +474,32 @@ class Lobby {
       final cambios = alTerminarPartida?.call(partida);
       if (cambios == null || cambios.isEmpty) return;
       _enviarATodos(sala, {'tipo': 'ranking', 'cambios': cambios});
+      // Después del aviso: primero se ve cuánto se ganó o perdió, y luego la
+      // sala ya con los números nuevos al lado de cada nombre.
+      _refrescarElos(sala, cambios);
     } catch (e, pila) {
       stderr.writeln('No se pudo actualizar el ranking de la partida: $e\n$pila');
     }
+  }
+
+  /// Pone en la sala el rating que cada jugador acaba de sacar, y vuelve a
+  /// mandar la sala para que todos vean los números nuevos al lado de los
+  /// nombres sin tener que salir y entrar.
+  ///
+  /// Los ratings se toman de [cambios], no de la base de datos: son los
+  /// mismos que el ranking acaba de escribir, así que lo que se ve y lo que
+  /// se guardó nunca pueden discrepar. A quien ya se fue de la sala no se le
+  /// busca: su rating se guardó igual y lo verá al volver a entrar.
+  void _refrescarElos(Sala sala, List<Map<String, Object?>> cambios) {
+    var hubo = false;
+    for (final c in cambios) {
+      final elo = c['elo'];
+      final j = elo is int ? sala.jugador(c['id'] as String) : null;
+      if (j == null || j.elo == elo) continue;
+      j.elo = elo as int;
+      hubo = true;
+    }
+    if (hubo) _difundir(sala);
   }
 
   /// Manda el estado de la sala a todos sus jugadores conectados.

@@ -107,6 +107,9 @@ Future<void> _arrancar() async {
   // lobby solo pasa el resultado; quien escribe en la base es el ranking.
   lobby.alTerminarPartida = (partida) =>
       apuntarClasificacion(app.ranking, partida.resultados);
+  // Y el rating de cada cuenta sale del mismo sitio, para mostrarlo al lado
+  // del nombre en la sala y en la partida.
+  lobby.eloDe = app.ranking.de;
   final ws = ServidorWs(
     lobby: lobby,
     autenticar: app.autenticarSesion,
