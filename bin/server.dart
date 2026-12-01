@@ -4,26 +4,8 @@ import 'dart:io';
 import 'package:brilliant_server/brilliant_server.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
 
-/// Lee `.env` si existe. Las variables de entorno reales tienen prioridad.
-Map<String, String> _cargarEnv() {
-  final valores = <String, String>{};
-  final archivo = File('.env');
-  if (archivo.existsSync()) {
-    for (final linea in archivo.readAsLinesSync()) {
-      final l = linea.trim();
-      if (l.isEmpty || l.startsWith('#')) continue;
-      final i = l.indexOf('=');
-      if (i <= 0) continue;
-      var v = l.substring(i + 1).trim();
-      if (v.length >= 2 &&
-          ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'")))) {
-        v = v.substring(1, v.length - 1);
-      }
-      valores[l.substring(0, i).trim()] = v;
-    }
-  }
-  return {...valores, ...Platform.environment};
-}
+// (el lector de .env vive en lib/src/config.dart: lo usan el servidor y
+// las herramientas de tool/)
 
 int? _entero(String? v) => v == null ? null : int.tryParse(v.trim());
 
@@ -80,7 +62,7 @@ Future<void> main() async {
 }
 
 Future<void> _arrancar() async {
-  final env = _cargarEnv();
+  final env = cargarEnv();
 
   // Permitir (CORS) el juego abierto desde esta PC y desde sus IPs de red,
   // para que otros jugadores de la red puedan entrar sin editar el .env.

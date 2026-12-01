@@ -1,7 +1,34 @@
 // Configuración del servidor. Todo sale de variables de entorno (ver .env.example).
 // Si falta algo crítico (por ejemplo JWT_SECRET) el servidor NO arranca.
+import 'dart:io';
 
 const minSecretLength = 32;
+
+/// Lee `.env` si existe. Las variables de entorno reales tienen prioridad.
+///
+/// Está aquí y no en `bin/server.dart` porque las herramientas de `tool/`
+/// también lo necesitan: si no, cada una se traería su propia copia del
+/// lector y acabarían leyendo el archivo de maneras distintas.
+Map<String, String> cargarEnv([String ruta = '.env']) {
+  final valores = <String, String>{};
+  final archivo = File(ruta);
+  if (archivo.existsSync()) {
+    for (final linea in archivo.readAsLinesSync()) {
+      final l = linea.trim();
+      if (l.isEmpty || l.startsWith('#')) continue;
+      final i = l.indexOf('=');
+      if (i <= 0) continue;
+      var v = l.substring(i + 1).trim();
+      if (v.length >= 2 &&
+          ((v.startsWith('"') && v.endsWith('"')) ||
+              (v.startsWith("'") && v.endsWith("'")))) {
+        v = v.substring(1, v.length - 1);
+      }
+      valores[l.substring(0, i).trim()] = v;
+    }
+  }
+  return {...valores, ...Platform.environment};
+}
 
 class ParametrosArgon2 {
   final int memoriaKiB;
