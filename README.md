@@ -71,6 +71,28 @@ usan el formato PHC estándar (`$argon2id$v=19$m=...`), así que las cuentas que
 funcionando. Los parámetros por defecto pasan a m=19 MiB, t=2 (mínimo de OWASP); cada hash viejo
 guarda sus propios parámetros y se verifica con ellos.
 
+## Herramientas (`tool/`)
+
+Scripts de mantenimiento. **El servidor tiene que estar apagado** mientras
+corren: mientras escucha, bloquea la librería de SQLite y `dart run` falla.
+Ninguno escribe sin que se lo pidas con `--aplicar`, y los que cambian la base
+hacen antes una copia al lado del archivo.
+
+```powershell
+dart run tool/ver_ratings.dart              # qué rating tiene cada cuenta
+dart run tool/arreglar_elo.dart             # revisa; con --aplicar, corrige
+```
+
+`arreglar_elo.dart` existe porque el ELO inicial pasó de 1200 a 0 y las cuentas
+que ya tenían rating se quedaron en la base vieja. Distingue cuáles son sin
+adivinar: una partida mueve como mucho `factorK` puntos, así que un rating muy
+lejos de 0 con pocas partidas solo se explica por la base vieja. Si al final la
+suma de todos los ratings no da 0, no escribe nada.
+
+> La suma da 0 **entre las cuentas que existen**. Al borrar una cuenta se borra
+> también su rating (`ON DELETE CASCADE`), así que los puntos que tenía
+> desaparecen con ella y el total deja de ser 0. Es lo esperado.
+
 ## Puesta en producción
 
 1. Pon el servidor detrás de un proxy con **TLS** (Caddy, nginx, Render, Fly...).

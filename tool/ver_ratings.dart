@@ -32,6 +32,10 @@ void main(List<String> args) {
   print('');
   print('jugadores: ${filas.length}');
   print('suma de ratings: $suma centésimas = ${eloVisible(suma)} visibles');
-  print('(con el ELO en suma cero y todos empezando en 0, debería dar 0)');
+  print('');
+  print('El ELO es de suma cero y toda cuenta empieza en 0, así que entre');
+  print('las cuentas que han jugado entre ellas esto da 0. Si no da 0 no');
+  print('tiene por qué haber un error: al borrar una cuenta se borra su');
+  print('rating con ella, y los puntos que tenía se van con la cuenta.');
   db.close();
 }
