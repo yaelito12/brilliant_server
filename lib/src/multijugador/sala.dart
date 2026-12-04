@@ -44,7 +44,14 @@ class JugadorSala {
 class Sala {
   final String codigo;
   final int minJugadores;
-  final int maxJugadores;
+
+  /// Cuánta gente cabe, elegido por el anfitrión. Nunca por debajo de
+  /// [minJugadores] ni de los que ya están dentro, ni por encima de
+  /// [topeJugadores].
+  int maxJugadores;
+
+  /// Lo máximo que permite este servidor. El anfitrión elige por debajo.
+  final int topeJugadores;
   EstadoSala estado = EstadoSala.lobby;
 
   /// Segundos que dura cada ronda, elegidos por el anfitrión. 0 = sin reloj
@@ -69,8 +76,9 @@ class Sala {
     required this.codigo,
     required this.minJugadores,
     required this.maxJugadores,
+    int? topeJugadores,
     this.segundosTurno = 0,
-  });
+  }) : topeJugadores = topeJugadores ?? maxJugadores;
 
   JugadorSala? jugador(String userId) {
     for (final j in jugadores) {
@@ -95,6 +103,9 @@ class Sala {
     'estado': estado.name,
     'minJugadores': minJugadores,
     'maxJugadores': maxJugadores,
+    // El tope del servidor, para que la app sepa hasta dónde puede ofrecer
+    // sin inventárselo ni acabar pidiendo algo que se va a rechazar.
+    'topeJugadores': topeJugadores,
     'segundosTurno': segundosTurno,
     if (jugadores.isNotEmpty) 'nivel': nivel,
     'jugadores': [for (final j in jugadores) j.toJson()],

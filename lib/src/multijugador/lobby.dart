@@ -226,6 +226,8 @@ class Lobby {
           _elegirMapa(u, _nivel(msg));
         case 'elegir_tiempo':
           _elegirTiempo(u, _segundosTurno(msg));
+        case 'elegir_max':
+          _elegirMaxJugadores(u, _maxJugadores(msg));
         case 'listo':
           final v = msg['listo'];
           if (v is! bool) throw ErrorProtocolo('mensaje_invalido', 'Falta "listo" (true o false).');
@@ -332,6 +334,30 @@ class Lobby {
         ..nivel = nivel
         ..listo = false;
     }
+    _difundir(sala);
+  }
+
+  /// Solo el anfitrión elige cuánta gente cabe en la sala.
+  ///
+  /// No se baja de los que ya están dentro: echar a alguien por mover un
+  /// número sería una sorpresa desagradable. Tampoco hace falta volver a
+  /// dar "listo": esto no cambia cómo se juega, solo quién más puede entrar.
+  void _elegirMaxJugadores(Usuario u, int maximo) {
+    final (sala, j) = _enLobby(u);
+    if (!identical(j, sala.jugadores.first)) {
+      throw ErrorProtocolo(
+        'solo_anfitrion',
+        'Solo quien creó la sala puede cambiar cuántos jugadores caben.',
+      );
+    }
+    if (maximo < sala.jugadores.length) {
+      throw ErrorProtocolo(
+        'maximo_invalido',
+        'Ya hay ${sala.jugadores.length} jugadores en la sala.',
+      );
+    }
+    if (sala.maxJugadores == maximo) return;
+    sala.maxJugadores = maximo;
     _difundir(sala);
   }
 
@@ -516,6 +542,20 @@ class Lobby {
     final n = msg['nivel'];
     if (n is! int || nivelPorNumero(n) == null) {
       throw ErrorProtocolo('mapa_invalido', 'Ese mapa no existe.');
+    }
+    return n;
+  }
+
+  /// Cuánta gente cabe, de un mensaje `elegir_max`: entre el mínimo para
+  /// jugar y el tope del servidor.
+  int _maxJugadores(Map<String, Object?> msg) {
+    final n = msg['maximo'];
+    if (n is! int || n < config.minJugadores || n > config.maxJugadores) {
+      throw ErrorProtocolo(
+        'maximo_invalido',
+        'La sala admite entre ${config.minJugadores} y '
+            '${config.maxJugadores} jugadores.',
+      );
     }
     return n;
   }

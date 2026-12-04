@@ -144,7 +144,10 @@ class AppAuth {
       'accessToken': seg.crearAccessToken(u.id, sesion),
       'refreshToken': refreshToken,
       'expiresIn': config.accessTtlSeg,
-      'user': {'id': u.id, 'nametag': u.nametag},
+      // Con el rating desde el primer momento. Sin él la app usaba el valor
+      // de una cuenta nueva (0) hasta la siguiente revisión, y el menú de la
+      // cuenta decía 0 mientras la sala decía el rating de verdad.
+      'user': {'id': u.id, 'nametag': u.nametag, 'elo': ranking.de(u.id)},
     };
   }
 

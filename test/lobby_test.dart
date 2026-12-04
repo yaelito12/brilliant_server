@@ -293,6 +293,52 @@ void main() {
       await ana.esperarError('partida_en_curso');
     });
 
+    test('solo el anfitrión elige cuántos jugadores caben', () async {
+      final ana = await Cliente.de('Ana');
+      final beto = await Cliente.de('Beto');
+      final codigo = await salaCon(ana, [beto]);
+
+      // Las salas nuevas admiten el tope del servidor.
+      final s0 = await ana.esperarSala((s) => s['codigo'] == codigo);
+      expect(s0['maxJugadores'], 6);
+
+      // Quien se unió no lo puede cambiar.
+      beto.enviar({'tipo': 'elegir_max', 'maximo': 3});
+      await beto.esperarError('solo_anfitrion');
+
+      // Ni se aceptan números imposibles.
+      ana.enviar({'tipo': 'elegir_max', 'maximo': 1});
+      await ana.esperarError('maximo_invalido');
+      ana.enviar({'tipo': 'elegir_max', 'maximo': 9});
+      await ana.esperarError('maximo_invalido');
+      ana.enviar({'tipo': 'elegir_max', 'maximo': 'muchos'});
+      await ana.esperarError('maximo_invalido');
+
+      // Tampoco por debajo de los que ya están dentro: nadie sale de la
+      // sala porque el anfitrión mueva un número.
+      ana.enviar({'tipo': 'listo', 'listo': true});
+      await ana.esperarSala((s) => jugador(s, 'Ana')['listo'] == true);
+      ana.enviar({'tipo': 'elegir_max', 'maximo': 2});
+      final s = await beto.esperarSala((s) => s['maxJugadores'] == 2);
+      expect(lobby.sala(codigo)!.maxJugadores, 2);
+      expect(s['jugadores'], hasLength(2), reason: 'no echa a nadie');
+      // Esto no cambia cómo se juega, así que el "listo" se respeta.
+      expect(jugador(s, 'Ana')['listo'], isTrue);
+    });
+
+    test('con la sala llena no entra nadie más', () async {
+      final ana = await Cliente.de('Ana');
+      final beto = await Cliente.de('Beto');
+      final codigo = await salaCon(ana, [beto]);
+
+      ana.enviar({'tipo': 'elegir_max', 'maximo': 2});
+      await ana.esperarSala((s) => s['maxJugadores'] == 2);
+
+      final carla = await Cliente.de('Carla');
+      carla.enviar({'tipo': 'unirse', 'codigo': codigo});
+      await carla.esperarError('sala_llena');
+    });
+
     test('solo el anfitrión elige el tiempo por ronda', () async {
       final ana = await Cliente.de('Ana');
       final beto = await Cliente.de('Beto');

@@ -81,7 +81,13 @@ void main() {
     expect(r.status, 201);
     expect(r.json['accessToken'], isNotEmpty);
     expect(r.json['refreshToken'], isNotEmpty);
-    expect(r.json['user'], {'id': isA<String>(), 'nametag': 'Ana'});
+    // El rating viaja ya en la sesión: sin él la app enseñaría el 0 de una
+    // cuenta nueva hasta la siguiente revisión.
+    expect(r.json['user'], {
+      'id': isA<String>(),
+      'nametag': 'Ana',
+      'elo': eloInicialVisible,
+    });
 
     final fila = db.select('SELECT * FROM users').first;
     expect(fila['password_hash'], startsWith(r'$argon2id$'));
@@ -162,6 +168,26 @@ void main() {
       }
       expect((await entrar()).status, 200);
     }
+  });
+
+  test('entrar y refrescar traen el rating de ahora, no el de cuenta nueva', () async {
+    final s = (await registrar()).json;
+    final id = s['user']['id'] as String;
+    // Como si ya hubiera jugado: el ranking le da 128.
+    db.execute(
+      'INSERT INTO ratings (user_id, elo, partidas, ganadas, updated_at) '
+      'VALUES (?, ?, ?, ?, ?)',
+      [id, 12800, 5, 4, 0],
+    );
+
+    final entrada = await entrar();
+    expect(entrada.json['user']['elo'], 128,
+        reason: 'al entrar ya viene el rating');
+
+    final refresco = await api('POST', '/auth/refresh',
+        body: {'refreshToken': entrada.json['refreshToken']});
+    expect(refresco.json['user']['elo'], 128,
+        reason: 'al continuar la sesión, también');
   });
 
   test('/account/me exige un access token válido', () async {
